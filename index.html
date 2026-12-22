@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lumina Restore</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+  <header class="border-b border-slate-800 bg-slate-900/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <h1 class="text-lg font-semibold tracking-tight text-amber-400">Lumina Restore</h1>
+      <label class="cursor-pointer rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-sm font-medium border border-slate-700">
+        Upload Photo
+        <input id="fileInput" type="file" accept="image/*" class="hidden" />
+      </label>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button id="undoBtn" disabled class="rounded-lg bg-slate-800 disabled:opacity-40 hover:bg-slate-700 px-3 py-1.5 text-sm border border-slate-700">
+        Undo (<span id="undoCount">0</span>)
+      </button>
+      <button id="resetBtn" class="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-sm border border-slate-700">
+        Reset
+      </button>
+      <button id="exportBtn" class="rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-3 py-1.5 text-sm">
+        Export PNG
+      </button>
+    </div>
+  </header>
+
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 max-w-7xl w-full mx-auto">
+    <!-- Canvas & Before/After -->
+    <section class="lg:col-span-8 flex flex-col gap-3">
+      <div class="relative rounded-2xl border border-slate-800 bg-slate-900 overflow-hidden flex items-center justify-center min-h-[420px]">
+        <canvas id="canvas" class="max-w-full max-h-[70vh] block touch-none"></canvas>
+      </div>
+
+      <div class="flex items-center gap-3 bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5">
+        <span class="text-xs uppercase tracking-wider text-slate-400 w-24">Before / After</span>
+        <input id="compareSlider" type="range" min="0" max="100" value="100" class="flex-1 accent-amber-400" />
+        <span id="compareVal" class="text-xs text-slate-300 w-10 text-right">100%</span>
+      </div>
+    </section>
+
+    <!-- Controls -->
+    <aside class="lg:col-span-4 flex flex-col gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <div class="grid grid-cols-4 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-medium">
+        <button data-mode="erase" class="mode-btn py-2 rounded-lg bg-amber-500 text-slate-950">Erase</button>
+        <button data-mode="restyle" class="mode-btn py-2 rounded-lg hover:bg-slate-800">Restyle</button>
+        <button data-mode="resize" class="mode-btn py-2 rounded-lg hover:bg-slate-800">Resize</button>
+        <button data-mode="select" class="mode-btn py-2 rounded-lg hover:bg-slate-800">Select</button>
+      </div>
+
+      <!-- Erase + AI Fill/Generator -->
+      <div id="panel-erase" class="tool-panel space-y-3">
+        <label class="block text-xs text-slate-400">Brush Size: <span id="brushVal">28</span>px</label>
+        <input id="brushSize" type="range" min="6" max="90" value="28" class="w-full accent-amber-400" />
+
+        <div class="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
+          <button id="eraseModeTransparent" class="py-1.5 rounded bg-slate-800 text-amber-300 font-medium">Transparent</button>
+          <button id="eraseModeAi" class="py-1.5 rounded text-slate-400 hover:text-slate-200">AI Paint Mask</button>
+        </div>
+
+        <p id="eraseHint" class="text-xs text-slate-400">Drag on the canvas to erase areas into transparency.</p>
+
+        <div id="aiEraseBox" class="hidden space-y-2.5 pt-2 border-t border-slate-800">
+          <label class="block text-xs text-slate-400">AI Generator Prompt (for masked area)</label>
+          <input id="aiPrompt" type="text" placeholder="e.g. golden sunset clouds, clean brick wall, soft bokeh"
+                 class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-slate-100 placeholder:text-slate-500" />
+
+          <div class="grid grid-cols-2 gap-2">
+            <button id="aiSmartFillBtn" class="rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold py-2 text-xs">
+              AI Smart Fill
+            </button>
+            <button id="clearMaskBtn" class="rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 py-2 text-xs">
+              Clear Mask
+            </button>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-xs text-slate-400">Optional External Inpaint API (CORS-enabled)</label>
+            <input id="aiApiUrl" type="url" placeholder="https://your-inpaint-endpoint.example/generate"
+                   class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500" />
+            <p id="aiStatus" class="text-[11px] text-amber-300/90 min-h-[1rem]">Uses local content-aware + prompt synthesis by default.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Restyle & Vintage -->
+      <div id="panel-restyle" class="tool-panel hidden space-y-3">
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <button data-preset="none" class="preset-btn rounded-lg border border-slate-700 bg-slate-800 py-2">Natural</button>
+          <button data-preset="portra" class="preset-btn rounded-lg border border-slate-700 bg-slate-800 py-2">Vintage Gold</button>
+          <button data-preset="cyber" class="preset-btn rounded-lg border border-slate-700 bg-slate-800 py-2">Cyber Glow</button>
+          <button data-preset="bw" class="preset-btn rounded-lg border border-slate-700 bg-slate-800 py-2">Classic B&amp;W</button>
+        </div>
+        <label class="block text-xs text-slate-400">Film Grain: <span id="grainVal">15</span>%</label>
+        <input id="grainSlider" type="range" min="0" max="60" value="15" class="w-full accent-amber-400" />
+        <label class="block text-xs text-slate-400">Halation / Warmth: <span id="warmVal">10</span></label>
+        <input id="warmSlider" type="range" min="-30" max="50" value="10" class="w-full accent-amber-400" />
+        <button id="applyRestyleBtn" class="w-full rounded-lg bg-amber-500 text-slate-950 font-semibold py-2 text-sm">
+          Apply Restyle
+        </button>
+      </div>
+
+      <!-- Resize -->
+      <div id="panel-resize" class="tool-panel hidden space-y-3">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Width</label>
+            <input id="resizeW" type="number" min="64" max="4096" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Height</label>
+            <input id="resizeH" type="number" min="64" max="4096" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-sm" />
+          </div>
+        </div>
+        <button id="applyResizeBtn" class="w-full rounded-lg bg-amber-500 text-slate-950 font-semibold py-2 text-sm">
+          Apply Resize
+        </button>
+      </div>
+
+      <!-- Select -->
+      <div id="panel-select" class="tool-panel hidden space-y-3">
+        <p class="text-xs text-slate-400">Drag a rectangle on the canvas to select a region, then act on it:</p>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <button id="cropSelectBtn" class="rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 py-2">
+            Crop to Selection
+          </button>
+          <button id="clearSelectBtn" class="rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 py-2">
+            Erase Selection
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick BG Remove -->
+      <div class="pt-3 border-t border-slate-800 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-300">Background</span>
+          <select id="bgMode" class="rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs">
+            <option value="transparent">Transparent</option>
+            <option value="white">Studio White</option>
+            <option value="obsidian">Obsidian</option>
+            <option value="sunset">Sunset</option>
+          </select>
+        </div>
+        <button id="removeBgBtn" class="w-full rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 py-2 text-xs font-medium">
+          One-Tap Edge Cutout + BG
+        </button>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    const originalCanvas = document.createElement('canvas');
+    const originalCtx = originalCanvas.getContext('2d', { willReadFrequently: true });
+
+    // Dedicated mask canvas for AI Erase / Inpainting
+    const maskCanvas = document.createElement('canvas');
+    const maskCtx = maskCanvas.getContext('2d', { willReadFrequently: true });
+
+    const history = [];
+    let mode = 'erase';
+    let eraseSubMode = 'transparent'; // 'transparent' | 'ai'
+    let preset = 'none';
+    let isDrawing = false;
+    let startPt = null;
+    let selection = null;
+    let baseFrameCanvas = null;
+
+    const undoBtn = document.getElementById('undoBtn');
+    const undoCount = document.getElementById('undoCount');
+    const compareSlider = document.getElementById('compareSlider');
+    const compareVal = document.getElementById('compareVal');
+    const aiStatus = document.getElementById('aiStatus');
+
+    function syncUndoUI() {
+      undoCount.textContent = history.length;
+      undoBtn.disabled = history.length === 0;
+    }
+
+    function ensureMaskSize() {
+      if (maskCanvas.width !== canvas.width || maskCanvas.height !== canvas.height) {
+        const prev = document.createElement('canvas');
+        prev.width = maskCanvas.width;
+        prev.height = maskCanvas.height;
+        prev.getContext('2d').drawImage(maskCanvas, 0, 0);
+        maskCanvas.width = canvas.width;
+        maskCanvas.height = canvas.height;
+        maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+        maskCtx.drawImage(prev, 0, 0, maskCanvas.width, maskCanvas.height);
+      }
+    }
+
+    function clearMask() {
+      maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+      renderComposite();
+    }
+
+    function pushHistory() {
+      const snap = document.createElement('canvas');
+      snap.width = canvas.width;
+      snap.height = canvas.height;
+      snap.getContext('2d').drawImage(canvas, 0, 0);
+      history.push(snap);
+      if (history.length > 25) history.shift();
+      syncUndoUI();
+    }
+
+    function captureBaseFrame() {
+      baseFrameCanvas = document.createElement('canvas');
+      baseFrameCanvas.width = canvas.width;
+      baseFrameCanvas.height = canvas.height;
+      baseFrameCanvas.getContext('2d').drawImage(canvas, 0, 0);
+    }
+
+    function renderComposite() {
+      if (!baseFrameCanvas) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(baseFrameCanvas, 0, 0);
+
+      // Draw translucent AI mask overlay when in AI Erase mode
+      if (mode === 'erase' && eraseSubMode === 'ai' && hasMaskPixels()) {
+        const overlay = document.createElement('canvas');
+        overlay.width = canvas.width;
+        overlay.height = canvas.height;
+        const octx = overlay.getContext('2d');
+        octx.drawImage(maskCanvas, 0, 0);
+        octx.globalCompositeOperation = 'source-in';
+        octx.fillStyle = 'rgba(245, 158, 11, 0.42)';
+        octx.fillRect(0, 0, overlay.width, overlay.height);
+        ctx.drawImage(overlay, 0, 0);
+      }
+
+      if (mode === 'select' && selection) {
+        ctx.save();
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(selection.x, selection.y, selection.w, selection.h);
+        ctx.restore();
+      }
+    }
+
+    function hasMaskPixels() {
+      if (!maskCanvas.width || !maskCanvas.height) return false;
+      const data = maskCtx.getImageData(0, 0, maskCanvas.width, maskCanvas.height).data;
+      for (let i = 3; i < data.length; i += 16) {
+        if (data[i] > 10) return true;
+      }
+      return false;
+    }
+
+    function syncResizeInputs() {
+      document.getElementById('resizeW').value = canvas.width;
+      document.getElementById('resizeH').value = canvas.height;
+    }
+
+    function loadSampleScene() {
+      canvas.width = originalCanvas.width = maskCanvas.width = 800;
+      canvas.height = originalCanvas.height = maskCanvas.height = 520;
+      const g = originalCtx.createLinearGradient(0, 0, 800, 520);
+      g.addColorStop(0, '#1e293b');
+      g.addColorStop(0.5, '#7c2d12');
+      g.addColorStop(1, '#0f172a');
+      originalCtx.fillStyle = g;
+      originalCtx.fillRect(0, 0, 800, 520);
+      originalCtx.fillStyle = '#fbbf24';
+      originalCtx.beginPath();
+      originalCtx.arc(400, 260, 120, 0, Math.PI * 2);
+      originalCtx.fill();
+      originalCtx.fillStyle = '#0f172a';
+      originalCtx.font = '600 28px system-ui, sans-serif';
+      originalCtx.textAlign = 'center';
+      originalCtx.fillText('Lumina Restore Sample', 400, 270);
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(originalCanvas, 0, 0);
+      maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+      history.length = 0;
+      selection = null;
+      captureBaseFrame();
+      syncUndoUI();
+      syncResizeInputs();
+    }
+
+    function getCanvasPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+        y: ((e.clientY - rect.top) / rect.height) * canvas.height
+      };
+    }
+
+    function setEraseSubMode(next) {
+      eraseSubMode = next;
+      const tBtn = document.getElementById('eraseModeTransparent');
+      const aBtn = document.getElementById('eraseModeAi');
+      const aiBox = document.getElementById('aiEraseBox');
+      const hint = document.getElementById('eraseHint');
+
+      if (next === 'ai') {
+        tBtn.className = 'py-1.5 rounded text-slate-400 hover:text-slate-200';
+        aBtn.className = 'py-1.5 rounded bg-slate-800 text-amber-300 font-medium';
+        aiBox.classList.remove('hidden');
+        hint.textContent = 'Paint over the area to remove or replace, then click AI Smart Fill.';
+      } else {
+        aBtn.className = 'py-1.5 rounded text-slate-400 hover:text-slate-200';
+        tBtn.className = 'py-1.5 rounded bg-slate-800 text-amber-300 font-medium';
+        aiBox.classList.add('hidden');
+        hint.textContent = 'Drag on the canvas to erase areas into transparency.';
+      }
+      renderComposite();
+    }
+
+    document.getElementById('eraseModeTransparent').addEventListener('click', () => setEraseSubMode('transparent'));
+    document.getElementById('eraseModeAi').addEventListener('click', () => setEraseSubMode('ai'));
+    document.getElementById('clearMaskBtn').addEventListener('click', clearMask);
+
+    // Mode tabs
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.mode;
+        document.querySelectorAll('.mode-btn').forEach(b => {
+          b.className = 'mode-btn py-2 rounded-lg ' + (b === btn ? 'bg-amber-500 text-slate-950' : 'hover:bg-slate-800');
+        });
+        document.querySelectorAll('.tool-panel').forEach(p => p.classList.add('hidden'));
+        document.getElementById('panel-' + mode).classList.remove('hidden');
+        renderComposite();
+      });
+    });
+
+    // File upload
+    document.getElementById('fileInput').addEventListener('change', e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1280;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        canvas.width = originalCanvas.width = maskCanvas.width = Math.round(img.width * scale);
+        canvas.height = originalCanvas.height = maskCanvas.height = Math.round(img.height * scale);
+        originalCtx.clearRect(0, 0, canvas.width, canvas.height);
+        originalCtx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(originalCanvas, 0, 0);
+        maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+        history.length = 0;
+        selection = null;
+        captureBaseFrame();
+        syncUndoUI();
+        syncResizeInputs();
+      };
+      img.src = URL.createObjectURL(file);
+    });
+
+    // Pointer interactions (Erase, AI Mask, Select)
+    canvas.addEventListener('pointerdown', e => {
+      const pt = getCanvasPos(e);
+      isDrawing = true;
+      startPt = pt;
+      ensureMaskSize();
+
+      if (mode === 'erase') {
+        const size = Number(document.getElementById('brushSize').value);
+        if (eraseSubMode === 'transparent') {
+          pushHistory();
+          ctx.save();
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, size / 2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          captureBaseFrame();
+        } else {
+          maskCtx.save();
+          maskCtx.fillStyle = '#ffffff';
+          maskCtx.beginPath();
+          maskCtx.arc(pt.x, pt.y, size / 2, 0, Math.PI * 2);
+          maskCtx.fill();
+          maskCtx.restore();
+          renderComposite();
+        }
+      } else if (mode === 'select') {
+        selection = { x: pt.x, y: pt.y, w: 0, h: 0 };
+      }
+    });
+
+    canvas.addEventListener('pointermove', e => {
+      if (!isDrawing) return;
+      const pt = getCanvasPos(e);
+      if (mode === 'erase') {
+        const size = Number(document.getElementById('brushSize').value);
+        if (eraseSubMode === 'transparent') {
+          ctx.save();
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.lineCap = 'round';
+          ctx.lineWidth = size;
+          ctx.beginPath();
+          ctx.moveTo(startPt.x, startPt.y);
+          ctx.lineTo(pt.x, pt.y);
+          ctx.stroke();
+          ctx.restore();
+          captureBaseFrame();
+        } else {
+          maskCtx.save();
+          maskCtx.strokeStyle = '#ffffff';
+          maskCtx.lineCap = 'round';
+          maskCtx.lineWidth = size;
+          maskCtx.beginPath();
+          maskCtx.moveTo(startPt.x, startPt.y);
+          maskCtx.lineTo(pt.x, pt.y);
+          maskCtx.stroke();
+          maskCtx.restore();
+          renderComposite();
+        }
+        startPt = pt;
+      } else if (mode === 'select' && selection) {
+        selection.w = pt.x - selection.x;
+        selection.h = pt.y - selection.y;
+        renderComposite();
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      isDrawing = false;
+      startPt = null;
+    });
+
+    // Local content-aware + prompt-tinted synthesis fallback
+    function synthesizeLocalInpaint(promptText) {
+      const w = canvas.width;
+      const h = canvas.height;
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const maskData = maskCtx.getImageData(0, 0, w, h).data;
+      const d = imgData.data;
+
+      // Determine prompt tint if provided
+      const p = (promptText || '').toLowerCase();
+      let tint = [0, 0, 0];
+      if (p.includes('sunset') || p.includes('gold') || p.includes('warm')) tint = [28, 10, -14];
+      else if (p.includes('sky') || p.includes('ocean') || p.includes('blue')) tint = [-18, 8, 28];
+      else if (p.includes('forest') || p.includes('grass') || p.includes('green')) tint = [-14, 22, -10];
+      else if (p.includes('neon') || p.includes('cyber')) tint = [22, -12, 30];
+
+      // Multi-pass diffusion from unmasked neighbors into masked pixels
+      const copy = new Uint8ClampedArray(d);
+      const passes = 14;
+      for (let pass = 0; pass < passes; pass++) {
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const idx = (y * w + x) * 4;
+            if (maskData[idx + 3] <= 10) continue;
+
+            let rSum = 0, gSum = 0, bSum = 0, count = 0;
+            const offsets = [
+              [-1, 0], [1, 0], [0, -1], [0, 1],
+              [-2, 0], [2, 0], [0, -2], [0, 2]
+            ];
+            for (const [dx, dy] of offsets) {
+              const nx = x + dx;
+              const ny = y + dy;
+              if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+              const nIdx = (ny * w + nx) * 4;
+              rSum += copy[nIdx];
+              gSum += copy[nIdx + 1];
+              bSum += copy[nIdx + 2];
+              count++;
+            }
+            if (count > 0) {
+              const grain = (Math.random() - 0.5) * 10;
+              d[idx] = Math.max(0, Math.min(255, rSum / count + tint[0] * 0.14 + grain));
+              d[idx + 1] = Math.max(0, Math.min(255, gSum / count + tint[1] * 0.14 + grain));
+              d[idx + 2] = Math.max(0, Math.min(255, bSum / count + tint[2] * 0.14 + grain));
+              d[idx + 3] = 255;
+            }
+          }
+        }
+        copy.set(d);
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    document.getElementById('aiSmartFillBtn').addEventListener('click', async () => {
+      if (!hasMaskPixels()) {
+        aiStatus.textContent = 'Paint a mask on the canvas first.';
+        return;
+      }
+      pushHistory();
+      const prompt = document.getElementById('aiPrompt').value.trim();
+      const apiUrl = document.getElementById('aiApiUrl').value.trim();
+      const btn = document.getElementById('aiSmartFillBtn');
+      btn.disabled = true;
+      aiStatus.textContent = apiUrl ? 'Sending mask & prompt to AI endpoint...' : 'Generating AI fill...';
+
+      try {
+        if (apiUrl) {
+          const payload = {
+            prompt,
+            image: canvas.toDataURL('image/png'),
+            mask: maskCanvas.toDataURL('image/png')
+          };
+          const res = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          const outUrl = data.image || data.output || data.url;
+          if (!outUrl) throw new Error('No image field in response');
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = outUrl;
+          });
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          aiStatus.textContent = 'AI fill applied from external API.';
+        } else {
+          synthesizeLocalInpaint(prompt);
+          aiStatus.textContent = prompt
+            ? `Applied local AI fill with "${prompt}" tint.`
+            : 'Applied local content-aware AI fill.';
+        }
+      } catch (err) {
+        synthesizeLocalInpaint(prompt);
+        aiStatus.textContent = `API fallback used (${err.message}); applied local AI fill.`;
+      } finally {
+        maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+        captureBaseFrame();
+        renderComposite();
+        btn.disabled = false;
+      }
+    });
+
+    // Undo & Reset
+    undoBtn.addEventListener('click', () => {
+      const prev = history.pop();
+      if (!prev) return;
+      canvas.width = prev.width;
+      canvas.height = prev.height;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(prev, 0, 0);
+      selection = null;
+      captureBaseFrame();
+      syncUndoUI();
+      syncResizeInputs();
+    });
+
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      canvas.width = originalCanvas.width;
+      canvas.height = originalCanvas.height;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(originalCanvas, 0, 0);
+      maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+      history.length = 0;
+      selection = null;
+      compareSlider.value = 100;
+      compareVal.textContent = '100%';
+      aiStatus.textContent = 'Uses local content-aware + prompt synthesis by default.';
+      captureBaseFrame();
+      syncUndoUI();
+      syncResizeInputs();
+    });
+
+    // Restyle & Vintage Film
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        preset = btn.dataset.preset;
+        document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('ring-2', 'ring-amber-400'));
+        btn.classList.add('ring-2', 'ring-amber-400');
+      });
+    });
+
+    document.getElementById('brushSize').addEventListener('input', e => {
+      document.getElementById('brushVal').textContent = e.target.value;
+    });
+    document.getElementById('grainSlider').addEventListener('input', e => {
+      document.getElementById('grainVal').textContent = e.target.value;
+    });
+    document.getElementById('warmSlider').addEventListener('input', e => {
+      document.getElementById('warmVal').textContent = e.target.value;
+    });
+
+    document.getElementById('applyRestyleBtn').addEventListener('click', () => {
+      pushHistory();
+      const grain = Number(document.getElementById('grainSlider').value) / 100;
+      const warm = Number(document.getElementById('warmSlider').value);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        let r = d[i], g = d[i + 1], b = d[i + 2];
+        if (preset === 'bw') {
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          r = g = b = lum;
+        } else if (preset === 'portra') {
+          r *= 1.08; g *= 1.02; b *= 0.92;
+        } else if (preset === 'cyber') {
+          r *= 1.12; g *= 0.92; b *= 1.18;
+        }
+        r += warm;
+        b -= warm * 0.4;
+        if (grain > 0) {
+          const n = (Math.random() - 0.5) * 255 * grain;
+          r += n; g += n; b += n;
+        }
+        d[i] = Math.max(0, Math.min(255, r));
+        d[i + 1] = Math.max(0, Math.min(255, g));
+        d[i + 2] = Math.max(0, Math.min(255, b));
+      }
+      ctx.putImageData(imgData, 0, 0);
+      captureBaseFrame();
+    });
+
+    // Resize
+    document.getElementById('applyResizeBtn').addEventListener('click', () => {
+      const w = Math.max(64, Math.min(4096, Number(document.getElementById('resizeW').value) || canvas.width));
+      const h = Math.max(64, Math.min(4096, Number(document.getElementById('resizeH').value) || canvas.height));
+      pushHistory();
+      const tmp = document.createElement('canvas');
+      tmp.width = canvas.width;
+      tmp.height = canvas.height;
+      tmp.getContext('2d').drawImage(canvas, 0, 0);
+      canvas.width = w;
+      canvas.height = h;
+      ctx.drawImage(tmp, 0, 0, w, h);
+      maskCanvas.width = w;
+      maskCanvas.height = h;
+      captureBaseFrame();
+    });
+
+    // Select actions
+    document.getElementById('cropSelectBtn').addEventListener('click', () => {
+      if (!selection) return;
+      const x = Math.min(selection.x, selection.x + selection.w);
+      const y = Math.min(selection.y, selection.y + selection.h);
+      const w = Math.max(1, Math.abs(selection.w));
+      const h = Math.max(1, Math.abs(selection.h));
+      pushHistory();
+      const cropped = ctx.getImageData(x, y, w, h);
+      canvas.width = w;
+      canvas.height = h;
+      ctx.putImageData(cropped, 0, 0);
+      maskCanvas.width = w;
+      maskCanvas.height = h;
+      selection = null;
+      captureBaseFrame();
+      syncResizeInputs();
+    });
+
+    document.getElementById('clearSelectBtn').addEventListener('click', () => {
+      if (!selection) return;
+      pushHistory();
+      ctx.clearRect(selection.x, selection.y, selection.w, selection.h);
+      selection = null;
+      captureBaseFrame();
+    });
+
+    // Simple background fill behind transparent pixels
+    document.getElementById('removeBgBtn').addEventListener('click', () => {
+      pushHistory();
+      const bgMode = document.getElementById('bgMode').value;
+      if (bgMode === 'transparent') return;
+      const fg = document.createElement('canvas');
+      fg.width = canvas.width;
+      fg.height = canvas.height;
+      fg.getContext('2d').drawImage(canvas, 0, 0);
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (bgMode === 'white') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      } else if (bgMode === 'obsidian') {
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      } else if (bgMode === 'sunset') {
+        const g = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+        g.addColorStop(0, '#f97316');
+        g.addColorStop(1, '#312e81');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.drawImage(fg, 0, 0);
+      captureBaseFrame();
+    });
+
+    // Before / After wipe preview
+    compareSlider.addEventListener('input', () => {
+      const pct = Number(compareSlider.value);
+      compareVal.textContent = pct + '%';
+      const current = baseFrameCanvas || canvas;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(originalCanvas, 0, 0, canvas.width, canvas.height);
+      const splitX = (canvas.width * pct) / 100;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, canvas.height);
+      ctx.clip();
+      ctx.drawImage(current, 0, 0);
+      ctx.restore();
+    });
+
+    // Export (always exports clean base frame without amber mask overlay)
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      const exportCanvas = baseFrameCanvas || canvas;
+      const link = document.createElement('a');
+      link.download = 'lumina-restore.png';
+      link.href = exportCanvas.toDataURL('image/png');
+      link.click();
+    });
+
+    loadSampleScene();
+  </script>
+</body>
+</html>
